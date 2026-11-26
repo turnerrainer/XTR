@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `examples/soap-lanes/xtr.yaml`: replace `subsystem_code: demo` with
+  the placeholder `<SET-ME-example-only>` and prepend a prominent
+  "EXAMPLE ONLY — not for production use." header. The doctor's
+  existing `fatal-client-data-placeholder-subsystem_code` rule now
+  triggers on an un-edited copy of the example, failing boot before
+  it can reach a real network. (Pentest-prep Tier-1 1-2.)
+
 ### Security
 
 - `doctor`: FATAL when `security_server` is configured and any identity

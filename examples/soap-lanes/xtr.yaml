@@ -1,10 +1,20 @@
+# EXAMPLE ONLY — not for production use. See deploy.md.
+#
+# This file ships with the SOAP-lanes demo so operators can
+# `docker compose up` a self-contained end-to-end flow. The
+# identity values below are synthetic placeholders; replacing
+# them with your real RIA-issued values is required before
+# this file touches a production workload.
+#
+# Pentest-prep deep-dive 1-2.
+
 dsl_path: /app/DSL
 port: 8080
 xroad_instance: ee-dev
 client_data:
   member_class: GOV
   member_code: "70000000"
-  subsystem_code: demo
+  subsystem_code: <SET-ME-example-only>
 wsdl_watch_dir: /app/wsdl
 inbound:
   port: 8081                     # /soap-in/… + /health only — the peer-facing port
