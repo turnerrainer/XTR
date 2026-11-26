@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Regression tests: SOAP fault with an embedded Oracle SQL error
+  (`ORA-00942: table or view does not exist` + CRLF/ANSI poisoning)
+  does not leak upstream SQL text into the default REST response,
+  and the control-char sanitiser scrubs log-injection payloads from
+  the `string` field. Pins the current posture ahead of the pentest.
+  (Pentest-prep Tier-1 2-7.)
 - `doctor`: FATAL when `security_server` is configured and any identity
   field (`client_data.member_class`, `client_data.member_code`,
   `client_data.subsystem_code`, `xroad_instance`) is empty. Previously
