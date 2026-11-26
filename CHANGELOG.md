@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `doctor`: FATAL when `security_server` is configured and any identity
+  field (`client_data.member_class`, `client_data.member_code`,
+  `client_data.subsystem_code`, `xroad_instance`) is empty. Previously
+  only an all-empty `client_data` produced a WEAK; a half-configured
+  security-server deployment would boot and fire empty-tagged X-Road
+  envelopes rejected at the Security Server. (Pentest-prep Tier-1 1-1.)
+  Finding codes: `fatal-security-server-identity-empty-{slug}`.
+
 ## [0.6.1-rc] - 2026-11-22
 
 Patch release. Dependency security fix only, no source change.

@@ -938,6 +938,57 @@ fn check_client_data_placeholders(cfg: &AppConfig, out: &mut Vec<Finding>) {
 
 fn check_security_server_env(cfg: &AppConfig, out: &mut Vec<Finding>) {
     if let Some(ss) = &cfg.security_server {
+        // Pentest-prep 1-1: a `security_server` block committed to boot
+        // means every X-Road envelope is routed through a real Security
+        // Server under the operator's mTLS identity. If any identity
+        // component (member_class / member_code / subsystem_code /
+        // xroad_instance) is empty at that point, the envelope goes out
+        // with an empty tag and the Security Server rejects it. Treat
+        // each missing field as FATAL so the deployment can't start
+        // half-configured into a public listener.
+        let identity_fields = [
+            (
+                "client_data.member_class",
+                cfg.client_data.member_class.as_str(),
+                "member_class",
+            ),
+            (
+                "client_data.member_code",
+                cfg.client_data.member_code.as_str(),
+                "member_code",
+            ),
+            (
+                "client_data.subsystem_code",
+                cfg.client_data.subsystem_code.as_str(),
+                "subsystem_code",
+            ),
+            (
+                "xroad_instance",
+                cfg.xroad_instance.as_str(),
+                "xroad_instance",
+            ),
+        ];
+        for (field, value, slug) in identity_fields {
+            if value.trim().is_empty() {
+                out.push(Finding {
+                    severity: Severity::Fatal,
+                    code: format!("fatal-security-server-identity-empty-{slug}"),
+                    field: Some(field.into()),
+                    headline: format!(
+                        "{field} is empty but security_server is configured"
+                    ),
+                    rationale: "security_server routing attaches the operator's mTLS\n\
+                                identity to every outbound X-Road envelope. An empty\n\
+                                identity field goes out as an empty <xroad:*> tag and\n\
+                                the Security Server rejects the request at fire time;\n\
+                                deploying this posture is a boot-time footgun."
+                        .into(),
+                    recovery: Some(format!(
+                        "Set a real value from RIA in xtr.yaml:\n  {field}: <your real value>"
+                    )),
+                });
+            }
+        }
         match std::env::var(&ss.keystore_password_env) {
             Ok(v) if v.is_empty() => out.push(Finding {
                 severity: Severity::Fatal,
@@ -1924,5 +1975,69 @@ mod tests {
         let cfg = AppConfig::default();
         let findings = run(&cfg, None);
         assert!(has_code(&findings, "info-no-caller-auth"));
+    }
+
+    #[test]
+    fn pentest_prep_1_1_security_server_with_empty_member_code_is_fatal() {
+        // security_server configured + any identity field empty →
+        // FATAL per pentest-prep 1-1. Boot refuses a half-configured
+        // X-Road routing deployment instead of firing empty-tagged
+        // envelopes that the Security Server rejects at runtime.
+        // SAFETY: test-local env var name is unique; other tests do
+        // not read it.
+        unsafe {
+            std::env::set_var("XTR_TEST_PRE_1_1_PW", "pw");
+        }
+        let cfg = AppConfig {
+            xroad_instance: "ee-test".into(),
+            client_data: ClientData {
+                member_class: "GOV".into(),
+                member_code: "".into(), // ← the empty field under test
+                subsystem_code: "myservice".into(),
+            },
+            security_server: Some(SecurityServer {
+                url: "https://ss.example/".into(),
+                keystore_path: PathBuf::from("/tmp/doesnt-matter-here.p12"),
+                keystore_password_env: "XTR_TEST_PRE_1_1_PW".into(),
+                trust_ca_path: None,
+            }),
+            ..Default::default()
+        };
+        let findings = run(&cfg, None);
+        unsafe {
+            std::env::remove_var("XTR_TEST_PRE_1_1_PW");
+        }
+        assert!(
+            has_code(
+                &findings,
+                "fatal-security-server-identity-empty-member_code"
+            ),
+            "{findings:#?}"
+        );
+        // member_class and subsystem_code are set → no finding for them.
+        assert!(!has_code(
+            &findings,
+            "fatal-security-server-identity-empty-member_class"
+        ));
+        assert!(!has_code(
+            &findings,
+            "fatal-security-server-identity-empty-subsystem_code"
+        ));
+    }
+
+    #[test]
+    fn pentest_prep_1_1_no_fatal_when_security_server_absent() {
+        // Without security_server configured, empty identity fields
+        // are allowed (demo posture against public HTTPS endpoints).
+        let cfg = AppConfig {
+            client_data: ClientData::default(), // all empty
+            security_server: None,
+            ..Default::default()
+        };
+        let findings = run(&cfg, None);
+        assert!(!has_code(
+            &findings,
+            "fatal-security-server-identity-empty-member_code"
+        ));
     }
 }
