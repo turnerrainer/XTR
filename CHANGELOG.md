@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `preflight/banned-defaults.json` + `src/preflight/` module:
+  startup guard that refuses to boot in `APP_ENV=prod` or `staging`
+  when the resolved config contains a banned-default credential
+  (`changeme`, `password`, `demo`, etc.), when a credential leaf's
+  Shannon entropy is below the per-suffix minimum, or when a fleet
+  env-var (`XTR_INTER_SERVICE_TOKEN`, `XTR_KEYSTORE_PASSWORD`) is
+  missing. Vendored via `include_str!` so the gate is deterministic
+  + self-contained. Exits with code 78 (`EX_CONFIG`) on fatal; logs
+  and continues in `APP_ENV=dev`. (Pentest-prep Tier-1 preflight
+  wire-up; fleet SPEC at
+  `h2ck.me/projects/_pentest-prep/startup-guard/SPEC.md`.)
+
 ### Changed
 
 - `examples/soap-lanes/xtr.yaml`: replace `subsystem_code: demo` with

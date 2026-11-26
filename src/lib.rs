@@ -11,6 +11,7 @@ pub mod executor;
 pub mod fswalk;
 pub mod inbound;
 pub mod openapi;
+pub mod preflight;
 pub mod router;
 pub mod translate;
 pub mod wsdl;

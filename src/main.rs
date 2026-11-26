@@ -12,8 +12,8 @@
 
 use std::sync::Arc;
 use xtr_on_rust::{
-    config::AppConfig, doctor, dsl::loader, executor::Executor, inbound, openapi, router, wsdl,
-    xmllane,
+    config::AppConfig, doctor, dsl::loader, executor::Executor, inbound, openapi, preflight,
+    router, wsdl, xmllane,
 };
 
 fn main() -> anyhow::Result<()> {
@@ -145,6 +145,47 @@ async fn serve_inner() -> anyhow::Result<()> {
     match cfg_source {
         Some(p) => tracing::info!("loaded config from {}", p.display()),
         None => tracing::info!("using built-in defaults (no xtr.yaml found)"),
+    }
+
+    // Pentest-prep startup-guard — refuse to boot on banned defaults
+    // (literal `changeme` / `demo` / `password` in any `*_password`,
+    //  `*_token`, `*_secret` field; missing XTR_INTER_SERVICE_TOKEN
+    //  or XTR_KEYSTORE_PASSWORD in prod/staging; etc). Registry is
+    // vendored from `preflight/banned-defaults.json` via `include_str!`.
+    // Policy from SPEC.md: log every finding; in prod/staging, exit 78
+    // (sysexits.h EX_CONFIG) on any Fatal; in dev, log and continue
+    // so the dev loop isn't blocked by a placeholder.
+    let env_mode = preflight::EnvMode::from_env();
+    let cfg_json = serde_json::to_value(&cfg)
+        .map_err(|e| anyhow::anyhow!("preflight: failed to serialise config to JSON: {e}"))?;
+    let preflight_findings = preflight::run(&cfg_json, env_mode);
+    for f in &preflight_findings {
+        match f.kind {
+            preflight::Kind::Fatal => tracing::error!(
+                target: "xtr.preflight",
+                path = %f.path,
+                preview = %f.preview,
+                "FATAL preflight: {}",
+                f.msg
+            ),
+            preflight::Kind::Warn => tracing::warn!(
+                target: "xtr.preflight",
+                path = %f.path,
+                preview = %f.preview,
+                "WARN preflight: {}",
+                f.msg
+            ),
+        }
+    }
+    let has_fatal = preflight_findings
+        .iter()
+        .any(|f| matches!(f.kind, preflight::Kind::Fatal));
+    if has_fatal && env_mode.should_exit() {
+        eprintln!(
+            "FATAL: preflight banned-defaults check failed; refusing to boot. \
+             See preflight/banned-defaults.json and the xtr.preflight log target."
+        );
+        std::process::exit(env_mode.exit_code_on_fatal());
     }
 
     // Task 013: ingest WSDLs from wsdl_watch_dir (if configured)
