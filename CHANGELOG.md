@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   security-server deployment would boot and fire empty-tagged X-Road
   envelopes rejected at the Security Server. (Pentest-prep Tier-1 1-1.)
   Finding codes: `fatal-security-server-identity-empty-{slug}`.
+- `doctor`: FATAL when `XTR_INTER_SERVICE_TOKEN` is unset or empty.
+  XTR binds its main listener on `0.0.0.0` by design, so an unset
+  bearer gate exposes `/:group/:service` to anything able to route
+  to the host. Previously INFO only. (Pentest-prep Tier-1 4-5.)
+  Finding code: `fatal-inter-service-token-missing` (replaces
+  `info-inter-service-token-off`).
 
 ## [0.6.1-rc] - 2026-11-22
 
