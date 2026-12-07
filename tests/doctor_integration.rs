@@ -34,8 +34,7 @@ fn tmp_with_config(contents: &str) -> TempDir {
 /// 0.0.0.0 listener). Every happy-path integration test preloads
 /// this token into the child env so the exit-code assertions
 /// cover the subject-under-test instead of the token gate.
-const HAPPY_PATH_TOKEN: &str =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const HAPPY_PATH_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// Run `xtr-on-rust doctor` in `cwd` with the given extra args
 /// and return `(exit_code, stdout, stderr)`.
@@ -46,7 +45,11 @@ const HAPPY_PATH_TOKEN: &str =
 /// (see `pentest_prep_4_5_*`) should call `run_doctor_with_env`
 /// and pass their own token value or `""`.
 fn run_doctor(cwd: &Path, extra_args: &[&str]) -> (i32, String, String) {
-    run_doctor_with_env(cwd, extra_args, &[("XTR_INTER_SERVICE_TOKEN", HAPPY_PATH_TOKEN)])
+    run_doctor_with_env(
+        cwd,
+        extra_args,
+        &[("XTR_INTER_SERVICE_TOKEN", HAPPY_PATH_TOKEN)],
+    )
 }
 
 /// Same as [`run_doctor`] but injects additional env vars into

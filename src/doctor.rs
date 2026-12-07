@@ -534,7 +534,11 @@ fn check_inter_service_token(out: &mut Vec<Finding>) {
     let listener_is_public = true;
     match std::env::var("XTR_INTER_SERVICE_TOKEN") {
         Err(_) => out.push(Finding {
-            severity: if listener_is_public { Severity::Fatal } else { Severity::Info },
+            severity: if listener_is_public {
+                Severity::Fatal
+            } else {
+                Severity::Info
+            },
             code: "fatal-inter-service-token-missing".into(),
             field: Some("env:XTR_INTER_SERVICE_TOKEN".into()),
             headline:
@@ -987,9 +991,7 @@ fn check_security_server_env(cfg: &AppConfig, out: &mut Vec<Finding>) {
                     severity: Severity::Fatal,
                     code: format!("fatal-security-server-identity-empty-{slug}"),
                     field: Some(field.into()),
-                    headline: format!(
-                        "{field} is empty but security_server is configured"
-                    ),
+                    headline: format!("{field} is empty but security_server is configured"),
                     rationale: "security_server routing attaches the operator's mTLS\n\
                                 identity to every outbound X-Road envelope. An empty\n\
                                 identity field goes out as an empty <xroad:*> tag and\n\

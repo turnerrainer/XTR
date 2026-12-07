@@ -492,8 +492,7 @@ mod tests {
         // to the REST caller. Pin that so a future "convenience"
         // tweak can't regress the posture — pentest firms probe for
         // exactly this leak class.
-        let sql_error =
-            "ORA-00942: table or view does not exist at xtr_prod.billing_v3.auth_token";
+        let sql_error = "ORA-00942: table or view does not exist at xtr_prod.billing_v3.auth_token";
         let err = XtrError::UpstreamSoapFault {
             code: "Server".into(),
             string: sql_error.into(),
@@ -527,7 +526,10 @@ mod tests {
         // message isolation, not string removal. If future defence
         // tightens `string` too, update this assertion loud + early.
         let s = body["string"].as_str().unwrap_or_default();
-        assert_eq!(s, sql_error, "string should pass through verbatim when short enough to not trip truncation: {s}");
+        assert_eq!(
+            s, sql_error,
+            "string should pass through verbatim when short enough to not trip truncation: {s}"
+        );
     }
 
     #[tokio::test]
@@ -537,8 +539,7 @@ mod tests {
         // continuation line. The existing control-char sanitiser
         // covers this; the test pins the behaviour as a regression
         // the pentest firm is likely to probe.
-        let payload =
-            "ORA-00942: table or view does not exist\r\n\x1b[31mX-Forged: bypass\x00end";
+        let payload = "ORA-00942: table or view does not exist\r\n\x1b[31mX-Forged: bypass\x00end";
         let err = XtrError::UpstreamSoapFault {
             code: "Server".into(),
             string: payload.into(),

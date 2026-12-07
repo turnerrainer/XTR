@@ -148,13 +148,7 @@ fn check_leaf(path: &str, s: &str, reg: &Registry, env_mode: EnvMode, out: &mut 
     // Only credential-ish field names are in scope.
     let is_secret_field = matches!(
         suffix,
-        "password"
-            | "secret"
-            | "token"
-            | "key"
-            | "bearer"
-            | "api_key"
-            | "client_secret"
+        "password" | "secret" | "token" | "key" | "bearer" | "api_key" | "client_secret"
     );
     if !is_secret_field {
         return;
@@ -251,7 +245,10 @@ fn check_env_combinations(reg: &Registry, env_mode: EnvMode, out: &mut Vec<Findi
         }
         let env_name = combo.env.as_str();
         let value = std::env::var(env_name).ok();
-        let is_empty = value.as_deref().map(|v| v.trim().is_empty()).unwrap_or(true);
+        let is_empty = value
+            .as_deref()
+            .map(|v| v.trim().is_empty())
+            .unwrap_or(true);
 
         if let Some(policy) = combo.missing_in_prod.as_deref() {
             if policy.eq_ignore_ascii_case("FATAL") && is_empty && env_mode == EnvMode::Prod {
@@ -275,17 +272,10 @@ fn check_env_combinations(reg: &Registry, env_mode: EnvMode, out: &mut Vec<Findi
                 path: format!("env:{env_name}"),
                 kind: Kind::Fatal,
                 preview: "<unset>".into(),
-                msg: format!(
-                    "{env_name} must be set — XTR's main listener binds 0.0.0.0"
-                ),
+                msg: format!("{env_name} must be set — XTR's main listener binds 0.0.0.0"),
             });
         }
-        if combo
-            .missing_when_keystore_path_set
-            .as_deref()
-            .is_some()
-            && is_empty
-        {
+        if combo.missing_when_keystore_path_set.as_deref().is_some() && is_empty {
             // The keystore-path signal is known only to the caller
             // (AppConfig). Preflight emits this finding only when
             // the caller opted in by setting the companion signal
@@ -324,9 +314,7 @@ fn check_env_combinations(reg: &Registry, env_mode: EnvMode, out: &mut Vec<Findi
                                 Kind::Fatal
                             },
                             preview: redact(v),
-                            msg: format!(
-                                "{env_name} value matches banned-defaults registry"
-                            ),
+                            msg: format!("{env_name} value matches banned-defaults registry"),
                         });
                     }
                 }
@@ -373,10 +361,7 @@ mod tests {
             "{findings:#?}"
         );
         // The preview is redacted.
-        let f = findings
-            .iter()
-            .find(|f| f.path == "/db/password")
-            .unwrap();
+        let f = findings.iter().find(|f| f.path == "/db/password").unwrap();
         assert!(!f.preview.contains("changeme"), "{}", f.preview);
     }
 
@@ -421,8 +406,7 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|f| f.path == "env:XTR_INTER_SERVICE_TOKEN"
-                    && matches!(f.kind, Kind::Fatal)),
+                .any(|f| f.path == "env:XTR_INTER_SERVICE_TOKEN" && matches!(f.kind, Kind::Fatal)),
             "{findings:#?}"
         );
     }
@@ -438,8 +422,7 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|f| f.path == "env:XTR_KEYSTORE_PASSWORD"
-                    && matches!(f.kind, Kind::Fatal)),
+                .any(|f| f.path == "env:XTR_KEYSTORE_PASSWORD" && matches!(f.kind, Kind::Fatal)),
             "{findings:#?}"
         );
     }
