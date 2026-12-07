@@ -43,6 +43,10 @@ EXPOSE 8081
 RUN useradd -m -u 1000 xtr && chown -R xtr:xtr /app
 USER xtr
 
+# XF-003: K8s / compose can detect a wedged container before probes expire.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+
 # tini as PID 1 forwards signals; the binary is pinned into the
 # entrypoint (not CMD) so that `docker run <image> doctor` appends
 # `doctor` as an argv to the binary instead of REPLACING it as a

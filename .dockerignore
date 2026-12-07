@@ -34,3 +34,10 @@ tasks/
 
 # Claude
 .claude/
+
+# --- XF-001: never bake key material or CI config into the image ---
+*.key
+*.pem
+*.p12
+*.pfx
+.github/
