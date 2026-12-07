@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `preflight/banned-defaults.json` + `src/preflight/` module:
+  startup guard that refuses to boot in `APP_ENV=prod` or `staging`
+  when the resolved config contains a banned-default credential
+  (`changeme`, `password`, `demo`, etc.), when a credential leaf's
+  Shannon entropy is below the per-suffix minimum, or when a fleet
+  env-var (`XTR_INTER_SERVICE_TOKEN`, `XTR_KEYSTORE_PASSWORD`) is
+  missing. Vendored via `include_str!` so the gate is deterministic
+  + self-contained. Exits with code 78 (`EX_CONFIG`) on fatal; logs
+  and continues in `APP_ENV=dev`. (Pentest-prep Tier-1 preflight
+  wire-up; fleet SPEC at
+  `h2ck.me/projects/_pentest-prep/startup-guard/SPEC.md`.)
+
+### Changed
+
+- `examples/soap-lanes/xtr.yaml`: replace `subsystem_code: demo` with
+  the placeholder `<SET-ME-example-only>` and prepend a prominent
+  "EXAMPLE ONLY — not for production use." header. The doctor's
+  existing `fatal-client-data-placeholder-subsystem_code` rule now
+  triggers on an un-edited copy of the example, failing boot before
+  it can reach a real network. (Pentest-prep Tier-1 1-2.)
+
+### Security
+
+- Regression tests: SOAP fault with an embedded Oracle SQL error
+  (`ORA-00942: table or view does not exist` + CRLF/ANSI poisoning)
+  does not leak upstream SQL text into the default REST response,
+  and the control-char sanitiser scrubs log-injection payloads from
+  the `string` field. Pins the current posture ahead of the pentest.
+  (Pentest-prep Tier-1 2-7.)
+- `doctor`: FATAL when `security_server` is configured and any identity
+  field (`client_data.member_class`, `client_data.member_code`,
+  `client_data.subsystem_code`, `xroad_instance`) is empty. Previously
+  only an all-empty `client_data` produced a WEAK; a half-configured
+  security-server deployment would boot and fire empty-tagged X-Road
+  envelopes rejected at the Security Server. (Pentest-prep Tier-1 1-1.)
+  Finding codes: `fatal-security-server-identity-empty-{slug}`.
+- `doctor`: FATAL when `XTR_INTER_SERVICE_TOKEN` is unset or empty.
+  XTR binds its main listener on `0.0.0.0` by design, so an unset
+  bearer gate exposes `/:group/:service` to anything able to route
+  to the host. Previously INFO only. (Pentest-prep Tier-1 4-5.)
+  Finding code: `fatal-inter-service-token-missing` (replaces
+  `info-inter-service-token-off`).
+
 ## [0.6.1-rc] - 2026-11-22
 
 Patch release. Dependency security fix only, no source change.

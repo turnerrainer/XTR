@@ -29,10 +29,27 @@ fn tmp_with_config(contents: &str) -> TempDir {
     tmp
 }
 
+/// 32-byte token that satisfies the pentest-prep 4-5 doctor gate
+/// (`XTR_INTER_SERVICE_TOKEN` unset / empty = FATAL on the shipped
+/// 0.0.0.0 listener). Every happy-path integration test preloads
+/// this token into the child env so the exit-code assertions
+/// cover the subject-under-test instead of the token gate.
+const HAPPY_PATH_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 /// Run `xtr-on-rust doctor` in `cwd` with the given extra args
 /// and return `(exit_code, stdout, stderr)`.
+///
+/// Injects `XTR_INTER_SERVICE_TOKEN=<32 random bytes>` so the
+/// pentest-prep 4-5 gate does not synthesise a FATAL on every
+/// subprocess invocation. Tests that need to observe that gate
+/// (see `pentest_prep_4_5_*`) should call `run_doctor_with_env`
+/// and pass their own token value or `""`.
 fn run_doctor(cwd: &Path, extra_args: &[&str]) -> (i32, String, String) {
-    run_doctor_with_env(cwd, extra_args, &[])
+    run_doctor_with_env(
+        cwd,
+        extra_args,
+        &[("XTR_INTER_SERVICE_TOKEN", HAPPY_PATH_TOKEN)],
+    )
 }
 
 /// Same as [`run_doctor`] but injects additional env vars into
@@ -54,7 +71,10 @@ fn run_doctor_with_env(
         .env_remove("ALL_PROXY")
         .env_remove("http_proxy")
         .env_remove("https_proxy")
-        .env_remove("all_proxy");
+        .env_remove("all_proxy")
+        // Pentest-prep 4-5: scrub the inherited token so the caller
+        // controls the gate explicitly via `extra_env`.
+        .env_remove("XTR_INTER_SERVICE_TOKEN");
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -353,7 +373,13 @@ wsdl:
     let (code, stdout, stderr) = run_doctor_with_env(
         tmp.path(),
         &["--strict"],
-        &[("HTTPS_PROXY", "http://proxy.example:3128")],
+        &[
+            ("HTTPS_PROXY", "http://proxy.example:3128"),
+            // Pentest-prep 4-5 — satisfy the token gate so the
+            // subject-under-test (INFO proxy finding) is what
+            // drives the exit code.
+            ("XTR_INTER_SERVICE_TOKEN", HAPPY_PATH_TOKEN),
+        ],
     );
     // All-clean + one INFO finding → still exit 0 under --strict.
     assert_eq!(code, 0, "stdout:\n{stdout}\n---stderr---\n{stderr}");
@@ -435,6 +461,10 @@ fn doctor_gives_info_not_weak_for_an_annotate_lane() {
 fn run_doctor_env(cwd: &Path, env: &[(&str, &str)]) -> (i32, String, String) {
     let mut cmd = Command::new(BIN);
     cmd.arg("doctor").current_dir(cwd);
+    // Pentest-prep 4-5: preload the inter-service token so the
+    // doctor's new FATAL on a public listener + unset token does
+    // not dominate the exit-code assertions in these tests.
+    cmd.env("XTR_INTER_SERVICE_TOKEN", HAPPY_PATH_TOKEN);
     for (k, v) in env {
         cmd.env(k, v);
     }

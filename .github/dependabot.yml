@@ -1,0 +1,14 @@
+# SC-001: auto-pin GitHub Actions by full SHA (not tag).
+# Dependabot opens a PR when an action releases a new version, upgrading
+# both the SHA and the trailing-comment version tag. Existing `@v5`-style
+# uses are replaced with `@<sha> # vX.Y.Z` on first run.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "security"

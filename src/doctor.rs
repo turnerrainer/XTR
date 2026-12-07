@@ -506,13 +506,16 @@ fn check_proxy_env_ignored(out: &mut Vec<Finding>) {
     });
 }
 
-/// h2ck.me T-8 — surface the `XTR_INTER_SERVICE_TOKEN` posture so
-/// operators know whether `/:group/:service` is bearer-gated. Three
-/// outcomes:
+/// h2ck.me T-8 + pentest-prep 4-5 — surface the
+/// `XTR_INTER_SERVICE_TOKEN` posture. XTR binds the main listener
+/// on `0.0.0.0` (all interfaces) by design, so an unset/empty token
+/// means `/:group/:service` is reachable from anything that can
+/// route to the host — including a public network. That is a FATAL
+/// posture for pentest-ready deployments.
 ///
-/// - Env unset → INFO `info-inter-service-token-off` reminder that
-///   XTR is running open on `/:group/:service`. Cross-references
-///   `info-no-caller-auth` (the class-level property).
+/// - Env unset or empty → FATAL `fatal-inter-service-token-missing`
+///   on the public listener XTR ships with. Recovery text points
+///   at `openssl rand -hex 32`.
 /// - Env set, ≥ 32 bytes → INFO `info-inter-service-token-active`.
 ///   32 bytes = 256 bits of entropy if truly random, well past
 ///   brute-force reach. Matches the fleet-recommended minimum.
@@ -524,28 +527,39 @@ fn check_proxy_env_ignored(out: &mut Vec<Finding>) {
 /// without accidental secret exposure.
 fn check_inter_service_token(out: &mut Vec<Finding>) {
     const MIN_LEN: usize = 32;
+    // XTR's main listener is hardcoded to bind 0.0.0.0 (src/main.rs);
+    // every deployment therefore exposes every interface the host
+    // can route to. An unset gate on that listener is a FATAL for
+    // production / pentest postures.
+    let listener_is_public = true;
     match std::env::var("XTR_INTER_SERVICE_TOKEN") {
         Err(_) => out.push(Finding {
-            severity: Severity::Info,
-            code: "info-inter-service-token-off".into(),
+            severity: if listener_is_public {
+                Severity::Fatal
+            } else {
+                Severity::Info
+            },
+            code: "fatal-inter-service-token-missing".into(),
             field: Some("env:XTR_INTER_SERVICE_TOKEN".into()),
-            headline: "XTR_INTER_SERVICE_TOKEN is not set — /:group/:service is open".into(),
-            rationale: "The bearer-token gate on the request lane is off. This is\n\
-                        the correct posture when XTR sits behind Ruuter or another\n\
-                        auth-enforcing reverse proxy (Ruuter is the intended\n\
-                        gate in Buerostack deployments). When XTR is exposed\n\
-                        directly on a public or hostile network, set\n\
-                        XTR_INTER_SERVICE_TOKEN to a 32-byte random value so\n\
-                        callers must present Authorization: Bearer <TOKEN>.\n\
-                        See also: info-no-caller-auth (the class-level property)."
+            headline:
+                "XTR_INTER_SERVICE_TOKEN is not set — /:group/:service is open on a public listener"
+                    .into(),
+            rationale: "XTR's main listener binds 0.0.0.0, so every interface the\n\
+                        host can route to serves /:group/:service. Without the\n\
+                        bearer-token gate, any caller able to reach that address\n\
+                        can issue outbound SOAP / REST calls under the operator's\n\
+                        mTLS identity. Pentest firms score cheap points here.\n\
+                        If XTR is strictly behind an auth-enforcing proxy such\n\
+                        as Ruuter, set the token at the XTR side too so a\n\
+                        proxy-bypass still fails closed."
                 .into(),
             recovery: Some(
                 "Generate a token and inject it into both XTR and any caller:\n\
                  \n  \
                  export XTR_INTER_SERVICE_TOKEN=$(openssl rand -hex 32)\n\
                  \n\
-                 Ruuter (or your caller) sends Authorization: Bearer <TOKEN>\n\
-                 on every proxied request. /health and /api are never gated."
+                 The caller sends Authorization: Bearer <TOKEN> on every proxied\n\
+                 request. /health and /api are never gated."
                     .into(),
             ),
         }),
@@ -553,17 +567,20 @@ fn check_inter_service_token(out: &mut Vec<Finding>) {
             let trimmed = v.trim();
             if trimmed.is_empty() {
                 out.push(Finding {
-                    severity: Severity::Info,
-                    code: "info-inter-service-token-off".into(),
+                    severity: if listener_is_public { Severity::Fatal } else { Severity::Info },
+                    code: "fatal-inter-service-token-missing".into(),
                     field: Some("env:XTR_INTER_SERVICE_TOKEN".into()),
-                    headline: "XTR_INTER_SERVICE_TOKEN is set but empty — treated as unset".into(),
+                    headline:
+                        "XTR_INTER_SERVICE_TOKEN is set but empty — treated as unset on a public listener"
+                            .into(),
                     rationale: "Whitespace-only or empty value is treated as \"gate off\" by the\n\
-                                loader — same effect as leaving the env var unset.\n\
-                                See info-no-caller-auth for the class-level property."
+                                loader — same effect as leaving the env var unset. XTR binds\n\
+                                0.0.0.0 so the fatal posture is the same."
                         .into(),
                     recovery: Some(
-                        "Either set a real token (`openssl rand -hex 32`) or unset\n\
-                         the env var entirely to remove the misleading half-config."
+                        "Set a real token:\n\
+                         \n  \
+                         export XTR_INTER_SERVICE_TOKEN=$(openssl rand -hex 32)"
                             .into(),
                     ),
                 });
@@ -938,6 +955,55 @@ fn check_client_data_placeholders(cfg: &AppConfig, out: &mut Vec<Finding>) {
 
 fn check_security_server_env(cfg: &AppConfig, out: &mut Vec<Finding>) {
     if let Some(ss) = &cfg.security_server {
+        // Pentest-prep 1-1: a `security_server` block committed to boot
+        // means every X-Road envelope is routed through a real Security
+        // Server under the operator's mTLS identity. If any identity
+        // component (member_class / member_code / subsystem_code /
+        // xroad_instance) is empty at that point, the envelope goes out
+        // with an empty tag and the Security Server rejects it. Treat
+        // each missing field as FATAL so the deployment can't start
+        // half-configured into a public listener.
+        let identity_fields = [
+            (
+                "client_data.member_class",
+                cfg.client_data.member_class.as_str(),
+                "member_class",
+            ),
+            (
+                "client_data.member_code",
+                cfg.client_data.member_code.as_str(),
+                "member_code",
+            ),
+            (
+                "client_data.subsystem_code",
+                cfg.client_data.subsystem_code.as_str(),
+                "subsystem_code",
+            ),
+            (
+                "xroad_instance",
+                cfg.xroad_instance.as_str(),
+                "xroad_instance",
+            ),
+        ];
+        for (field, value, slug) in identity_fields {
+            if value.trim().is_empty() {
+                out.push(Finding {
+                    severity: Severity::Fatal,
+                    code: format!("fatal-security-server-identity-empty-{slug}"),
+                    field: Some(field.into()),
+                    headline: format!("{field} is empty but security_server is configured"),
+                    rationale: "security_server routing attaches the operator's mTLS\n\
+                                identity to every outbound X-Road envelope. An empty\n\
+                                identity field goes out as an empty <xroad:*> tag and\n\
+                                the Security Server rejects the request at fire time;\n\
+                                deploying this posture is a boot-time footgun."
+                        .into(),
+                    recovery: Some(format!(
+                        "Set a real value from RIA in xtr.yaml:\n  {field}: <your real value>"
+                    )),
+                });
+            }
+        }
         match std::env::var(&ss.keystore_password_env) {
             Ok(v) if v.is_empty() => out.push(Finding {
                 severity: Severity::Fatal,
@@ -1265,6 +1331,21 @@ mod tests {
     use super::*;
     use crate::config::{ClientData, Limits, SecurityServer, WsdlIngest};
     use std::path::PathBuf;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Serialises tests that mutate `XTR_INTER_SERVICE_TOKEN` (or any
+    /// other process-wide env the doctor reads). Cargo runs tests in
+    /// parallel by default; without this guard, a test that unsets
+    /// the token races a test that sets it. Hold the guard for the
+    /// full span of `run(..)` to keep the env observation stable.
+    fn env_guard() -> MutexGuard<'static, ()> {
+        static ENV: Mutex<()> = Mutex::new(());
+        // `lock().unwrap_or_else(|e| e.into_inner())` keeps the
+        // guard usable even if a prior test panicked while holding
+        // it — we'd rather see the real assertion failure in the
+        // test under inspection than a poisoned-mutex backtrace.
+        ENV.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn empty_findings_of(sev: Severity, findings: &[Finding]) -> Vec<&Finding> {
         findings.iter().filter(|f| f.severity == sev).collect()
@@ -1276,14 +1357,55 @@ mod tests {
 
     #[test]
     fn default_config_has_no_fatal_findings() {
-        // Defaults ship a safe posture. weak findings are ok
-        // (allowlist empty, etc), fatal is not.
+        // Defaults ship a safe posture, assuming the operator has
+        // set XTR_INTER_SERVICE_TOKEN per the pentest-prep 4-5
+        // gate. Test sets a well-formed token so the 4-5 FATAL is
+        // not under test here. Weak findings are ok (allowlist
+        // empty, etc), fatal is not.
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard.
+        unsafe {
+            std::env::set_var(
+                "XTR_INTER_SERVICE_TOKEN",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            );
+        }
         let cfg = AppConfig::default();
         let findings = run(&cfg, None);
+        unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
         let fatal = empty_findings_of(Severity::Fatal, &findings);
         assert!(
             fatal.is_empty(),
             "defaults should not trip any FATAL: {fatal:?}"
+        );
+    }
+
+    #[test]
+    fn pentest_prep_4_5_unset_inter_service_token_is_fatal_on_public_listener() {
+        // XTR binds 0.0.0.0 by design; without the bearer gate,
+        // anyone able to reach the host can issue outbound calls.
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard.
+        unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
+        let cfg = AppConfig::default();
+        let findings = run(&cfg, None);
+        assert!(
+            has_code(&findings, "fatal-inter-service-token-missing"),
+            "{findings:#?}"
+        );
+    }
+
+    #[test]
+    fn pentest_prep_4_5_empty_inter_service_token_is_fatal() {
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard.
+        unsafe { std::env::set_var("XTR_INTER_SERVICE_TOKEN", "   ") };
+        let cfg = AppConfig::default();
+        let findings = run(&cfg, None);
+        unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
+        assert!(
+            has_code(&findings, "fatal-inter-service-token-missing"),
+            "{findings:#?}"
         );
     }
 
@@ -1304,8 +1426,8 @@ mod tests {
 
     #[test]
     fn soap_lanes_shared_listener_without_token_is_fatal() {
-        // SAFETY: test-local env mutation; XTR_INTER_SERVICE_TOKEN is not
-        // read concurrently by other tests in this module.
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard.
         unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
         let d = soap_lane_dir(true, true);
         let mut cfg = AppConfig {
@@ -1505,7 +1627,8 @@ mod tests {
 
     #[test]
     fn soap_inbound_next_to_dsl_endpoints_without_token_is_fatal() {
-        // SAFETY: see soap_lanes_shared_listener_without_token_is_fatal.
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard.
         unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
         // Inbound only, but the main listener also serves DSL endpoints:
         // the shipped DSL tree, and a WSDL that still generates DSLs.
@@ -1570,6 +1693,15 @@ mod tests {
 
     #[test]
     fn allow_http_and_empty_allowlist_produce_weak_findings() {
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard,
+        // to isolate the WSDL posture from the pentest-prep 4-5 gate.
+        unsafe {
+            std::env::set_var(
+                "XTR_INTER_SERVICE_TOKEN",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            );
+        }
         let cfg = AppConfig {
             wsdl_watch_dir: Some(PathBuf::from("/tmp/xtr-doc-test-wsdl")),
             wsdl: WsdlIngest {
@@ -1579,6 +1711,7 @@ mod tests {
             ..Default::default()
         };
         let findings = run(&cfg, None);
+        unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
         assert!(has_code(&findings, "weak-wsdl-allow-http"));
         assert!(has_code(&findings, "weak-wsdl-allowlist-empty"));
         // No FATAL — this posture works, it's just wide-open.
@@ -1702,8 +1835,19 @@ mod tests {
 
     #[test]
     fn exit_code_is_zero_for_default_config() {
+        let _g = env_guard();
+        // SAFETY: test-local env mutation, serialised via env_guard,
+        // to satisfy the pentest-prep 4-5 gate; the exit-code check
+        // is the subject under test, not the gate.
+        unsafe {
+            std::env::set_var(
+                "XTR_INTER_SERVICE_TOKEN",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            );
+        }
         let cfg = AppConfig::default();
         let findings = run(&cfg, None);
+        unsafe { std::env::remove_var("XTR_INTER_SERVICE_TOKEN") };
         assert_eq!(exit_code(&findings, false), 0);
     }
 
@@ -1924,5 +2068,69 @@ mod tests {
         let cfg = AppConfig::default();
         let findings = run(&cfg, None);
         assert!(has_code(&findings, "info-no-caller-auth"));
+    }
+
+    #[test]
+    fn pentest_prep_1_1_security_server_with_empty_member_code_is_fatal() {
+        // security_server configured + any identity field empty →
+        // FATAL per pentest-prep 1-1. Boot refuses a half-configured
+        // X-Road routing deployment instead of firing empty-tagged
+        // envelopes that the Security Server rejects at runtime.
+        // SAFETY: test-local env var name is unique; other tests do
+        // not read it.
+        unsafe {
+            std::env::set_var("XTR_TEST_PRE_1_1_PW", "pw");
+        }
+        let cfg = AppConfig {
+            xroad_instance: "ee-test".into(),
+            client_data: ClientData {
+                member_class: "GOV".into(),
+                member_code: "".into(), // ← the empty field under test
+                subsystem_code: "myservice".into(),
+            },
+            security_server: Some(SecurityServer {
+                url: "https://ss.example/".into(),
+                keystore_path: PathBuf::from("/tmp/doesnt-matter-here.p12"),
+                keystore_password_env: "XTR_TEST_PRE_1_1_PW".into(),
+                trust_ca_path: None,
+            }),
+            ..Default::default()
+        };
+        let findings = run(&cfg, None);
+        unsafe {
+            std::env::remove_var("XTR_TEST_PRE_1_1_PW");
+        }
+        assert!(
+            has_code(
+                &findings,
+                "fatal-security-server-identity-empty-member_code"
+            ),
+            "{findings:#?}"
+        );
+        // member_class and subsystem_code are set → no finding for them.
+        assert!(!has_code(
+            &findings,
+            "fatal-security-server-identity-empty-member_class"
+        ));
+        assert!(!has_code(
+            &findings,
+            "fatal-security-server-identity-empty-subsystem_code"
+        ));
+    }
+
+    #[test]
+    fn pentest_prep_1_1_no_fatal_when_security_server_absent() {
+        // Without security_server configured, empty identity fields
+        // are allowed (demo posture against public HTTPS endpoints).
+        let cfg = AppConfig {
+            client_data: ClientData::default(), // all empty
+            security_server: None,
+            ..Default::default()
+        };
+        let findings = run(&cfg, None);
+        assert!(!has_code(
+            &findings,
+            "fatal-security-server-identity-empty-member_code"
+        ));
     }
 }

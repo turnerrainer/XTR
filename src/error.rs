@@ -483,6 +483,80 @@ mod tests {
         assert_eq!(sanitize_fault_field(s), s);
     }
 
+    #[tokio::test]
+    async fn pentest_prep_2_7_sql_error_in_faultstring_is_not_echoed_by_default() {
+        // A malicious or compromised upstream returns a SOAP fault
+        // whose faultstring embeds a verbatim Oracle SQL error. By
+        // default (`expose_soap_fault_detail = false`) the detail
+        // is dropped and only a bounded, sanitised message makes it
+        // to the REST caller. Pin that so a future "convenience"
+        // tweak can't regress the posture — pentest firms probe for
+        // exactly this leak class.
+        let sql_error = "ORA-00942: table or view does not exist at xtr_prod.billing_v3.auth_token";
+        let err = XtrError::UpstreamSoapFault {
+            code: "Server".into(),
+            string: sql_error.into(),
+            detail: Some(json!({
+                "sql_state": "42S02",
+                "stack": "at jdbc.OracleDriver",
+            })),
+        };
+        let resp = err.into_response_with_options(false);
+        let body = body_json(resp).await;
+        // Default posture: the full detail subtree is dropped.
+        assert!(
+            body.get("detail").is_none(),
+            "detail must not leak on the default path: {body}"
+        );
+        // Top-level message names the fault code, not the upstream
+        // error text — no table / column / schema leaks through the
+        // message field either.
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            !message.contains("ORA-"),
+            "upstream SQL error leaked into message: {message}"
+        );
+        assert!(
+            !message.contains("table or view"),
+            "upstream SQL error text leaked into message: {message}"
+        );
+        // The `string` field survives (bounded + sanitised) — that
+        // is the operator-visible breadcrumb path and documented as
+        // such. The regression this test pins is detail-stripping +
+        // message isolation, not string removal. If future defence
+        // tightens `string` too, update this assertion loud + early.
+        let s = body["string"].as_str().unwrap_or_default();
+        assert_eq!(
+            s, sql_error,
+            "string should pass through verbatim when short enough to not trip truncation: {s}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pentest_prep_2_7_sql_error_crlf_poisoning_is_sanitised() {
+        // A hostile upstream wraps a SQL error with CRLF + ANSI so
+        // a downstream terminal or log-shipper displays a forged
+        // continuation line. The existing control-char sanitiser
+        // covers this; the test pins the behaviour as a regression
+        // the pentest firm is likely to probe.
+        let payload = "ORA-00942: table or view does not exist\r\n\x1b[31mX-Forged: bypass\x00end";
+        let err = XtrError::UpstreamSoapFault {
+            code: "Server".into(),
+            string: payload.into(),
+            detail: None,
+        };
+        let resp = err.into_response_with_options(false);
+        let body = body_json(resp).await;
+        let out = body["string"].as_str().unwrap_or_default();
+        assert!(!out.contains('\r'), "CR leaked: {out:?}");
+        assert!(!out.contains('\n'), "LF leaked: {out:?}");
+        assert!(!out.contains('\x1b'), "ANSI ESC leaked: {out:?}");
+        assert!(!out.contains('\x00'), "NUL leaked: {out:?}");
+        // Visible text survives — the sanitiser is loss-less for
+        // legitimate content, it only flips control chars to U+FFFD.
+        assert!(out.contains("ORA-00942"));
+    }
+
     #[test]
     fn sanitize_fault_field_replaces_all_c0_c1_control_chars() {
         // C0 (0x00-0x1F except \t) and DEL (0x7F).
