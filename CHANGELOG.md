@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo update -p serde`: serde, serde_core, serde_derive 1.0.229 → 1.0.230.
+  1.0.229 was yanked, which made the daily scheduled `security` workflow
+  (`cargo audit --deny warnings`) fail since 2026-12-09. Added
+  `tests/lockfile_serde_not_yanked.rs` as an offline regression guard.
+
 ### Added
 
 - `preflight/banned-defaults.json` + `src/preflight/` module:
