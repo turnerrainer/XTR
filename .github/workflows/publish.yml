@@ -149,7 +149,7 @@ jobs:
       # HIGH/CRITICAL findings blocks signing. `ignore-unfixed:
       # true` because we can't patch upstream Debian CVEs.
       - name: Trivy vulnerability scan (linux/amd64 layer)
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: docker.io/turnerrainer/xtr@${{ steps.build.outputs.digest }}
           format: table
